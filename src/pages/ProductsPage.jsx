@@ -65,14 +65,16 @@ export default function ProductsPage() {
     <>
       <div className="page-head">
         <h1>Products</h1>
-        <div className="page-head-actions">
-          <button type="button" className="button" onClick={exportCsv} disabled={shown.length === 0}>
-            Export CSV
-          </button>
-          <Link to="/products/new" className="button button-primary">
-            + Add product
-          </Link>
-        </div>
+        {products?.length > 0 && (
+          <div className="page-head-actions">
+            <button type="button" className="button" onClick={exportCsv} disabled={shown.length === 0}>
+              Export CSV
+            </button>
+            <Link to="/products/new" className="button button-primary">
+              + Add product
+            </Link>
+          </div>
+        )}
       </div>
 
       {loading && <Loading />}
@@ -80,10 +82,12 @@ export default function ProductsPage() {
 
       {products && products.length === 0 && (
         <div className="empty">
-          <h2>No products yet</h2>
-          <p className="muted">Add the things you sell to start tracking stock.</p>
+          <h2>Welcome! Add your first product</h2>
+          <p className="muted">
+            Start with something you sell every day. You’ll see how many you have and when it’s running low.
+          </p>
           <Link to="/products/new" className="button button-primary">
-            + Add your first product
+            + Add product
           </Link>
         </div>
       )}

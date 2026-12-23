@@ -16,15 +16,15 @@ Source of truth: [docs/PRD.md](docs/PRD.md). Read it before building any feature
 - `npm run lint`: check the code
 
 ## Build order
-1. All screens with fake data first. No Supabase calls yet.
-2. Then Supabase: tables and Row Level Security, login, and real data in place of the fake data.
+1. Done: all screens with fake data.
+2. Done: Supabase tables and Row Level Security, login, and real data in place of the fake data.
 
 ## Folder structure
 - `src/pages/`: one file per screen, named `SomethingPage.jsx`
 - `src/components/`: reusable pieces, one component per file
-- `src/data/api.js`: the only place that reads or writes data (fake or real)
-- `src/data/fakeData.js`: all fake data (only `api.js` imports it). Deleted when Supabase is in.
-- `src/data/supabase.js`: the Supabase client (added in step 2)
+- `src/data/api.js`: the only place that reads or writes data
+- `src/data/supabase.js`: the Supabase client (only `api.js` imports it)
+- `src/data/errors.js`: turns Supabase errors into clear messages
 - `src/utils/`: plain helpers with no UI (money, status, CSV, hooks)
 - `supabase/setup.sql`: all database setup (tables, RLS, functions)
 - `docs/`: the PRD and other notes
@@ -47,7 +47,7 @@ Source of truth: [docs/PRD.md](docs/PRD.md). Read it before building any feature
 ## Data
 - The Supabase project is shared with other apps. Every new table must start with `inventory_`. Never create, change, or drop any table that does not start with `inventory_`. That includes `notes`, `profiles`, `links`, `barbers`, `services`, `bookings`, `owners`, `business_profiles`, `clients`, `invoices` and `invoice_items`, and anything else already there.
 - This app's tables: `inventory_products`, `inventory_stock_changes`. All need Row Level Security so users only touch their own rows.
-- All data, fake or real, goes through `src/data/api.js`. The database setup goes in `supabase/setup.sql`.
+- All data goes through `src/data/api.js`. The database setup goes in `supabase/setup.sql`.
 - Store money as whole cents (integers). Show it in CAD, like $1,234.50.
 - Quantity is a whole number and can never go below 0. Enforce this in the database too, not only in the UI.
 - Quantity only changes through a history entry, never by editing the product. The edit form has no quantity field. The quantity update and its history row are saved together in one database function, so one can't happen without the other.

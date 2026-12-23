@@ -25,14 +25,7 @@ export default function StockDialog({ product, type, onDone, onCancel }) {
       setError(isCorrection ? 'Enter a whole number, 0 or more.' : 'Enter a whole number above 0.')
       return
     }
-    if (type === 'sold' && value > product.quantity) {
-      setError(`Only ${product.quantity} in stock.`)
-      return
-    }
-    if (difference === 0) {
-      setError(`The quantity is already ${value}.`)
-      return
-    }
+    // The database checks the stock, because the quantity on screen may be out of date.
     setBusy(true)
     try {
       const entry = isCorrection

@@ -1,91 +1,30 @@
-// The only file that reads or saves data. FOR NOW IT USES FAKE DATA kept in memory: changes are
-// lost when the page reloads. Later each function is swapped for a Supabase call with the same
-// name, inputs and result, so the screens don't change.
+// The only file that reads or saves data. Everything goes to Supabase.
 //
-// The checks here (quantity never below 0, undo only the latest entry, unique SKU) copy what the
-// database functions will enforce.
+// Quantity and history are only changed by the database functions in supabase/setup.sql, which
+// also enforce the rules (never below 0, undo only the latest change, only your own products).
 import { normalizeSku } from '../utils/sku'
-import { UNDOABLE_TYPES } from '../utils/history'
-import { fakeProducts } from './fakeData'
+import { friendlyError } from './errors'
+import { supabase } from './supabase'
 
-const DAY_MS = 24 * 60 * 60 * 1000
-const SESSION_KEY = 'inventory-fake-session'
+const PAGE_SIZE = 1000
 
-// A short wait, so loading states show up like they will with a real server.
-const wait = () => new Promise((resolve) => setTimeout(resolve, 150))
-const newId = () => crypto.randomUUID()
+// Waits for a Supabase call. Returns its data, or throws an error with a clear message.
+async function run(call) {
+  const { data, error } = await call
+  if (error) throw friendlyError(error)
+  return data
+}
 
-// Builds the in-memory "tables" from fakeData.js.
-function seed() {
-  const products = []
-  const changes = []
-  for (const { history, ...fields } of fakeProducts) {
-    const id = newId()
-    let quantity = 0
-    for (const [index, [type, change, daysAgo, note]] of history.entries()) {
-      quantity += change
-      changes.push({
-        id: newId(),
-        product_id: id,
-        type,
-        change,
-        quantity_after: quantity,
-        note,
-        reverses_id: null,
-        // Entries on the same day are a minute apart, so their order stays clear.
-        created_at: new Date(Date.now() - daysAgo * DAY_MS - (history.length - index) * 60000).toISOString(),
-      })
-    }
-    products.push({
-      ...fields,
-      id,
-      sku: normalizeSku(fields.sku),
-      supplier: fields.supplier || null,
-      quantity,
-      created_at: changes.find((c) => c.product_id === id).created_at,
-    })
+// Supabase returns at most 1000 rows per call, so this asks again until it has them all.
+// `makeQuery` must build a new query with { count: 'exact' } and a fixed order.
+async function fetchAll(makeQuery) {
+  const rows = []
+  while (true) {
+    const { data, count, error } = await makeQuery().range(rows.length, rows.length + PAGE_SIZE - 1)
+    if (error) throw friendlyError(error)
+    rows.push(...data)
+    if (data.length === 0 || rows.length >= count) return rows
   }
-  return { products, changes }
-}
-
-const db = seed()
-
-function findProduct(id) {
-  const product = db.products.find((p) => p.id === id)
-  if (!product) throw new Error('This product no longer exists.')
-  return product
-}
-
-// Newest first.
-function historyOf(productId) {
-  return db.changes
-    .filter((c) => c.product_id === productId)
-    .toSorted((a, b) => b.created_at.localeCompare(a.created_at))
-}
-
-function checkSkuIsFree(sku, exceptId) {
-  if (sku && db.products.some((p) => p.sku === sku && p.id !== exceptId)) {
-    throw new Error(`Another product already uses the SKU ${sku}.`)
-  }
-}
-
-// Saves one history entry and the new quantity together.
-function addChange(product, type, change, note, reversesId = null) {
-  const quantity = product.quantity + change
-  if (quantity < 0) throw new Error(`Only ${product.quantity} in stock.`)
-  const entry = {
-    id: newId(),
-    product_id: product.id,
-    type,
-    change,
-    quantity_after: quantity,
-    note: note?.trim() ?? '',
-    reverses_id: reversesId,
-    created_at: new Date().toISOString(),
-  }
-  db.changes.push(entry)
-  product.quantity = quantity
-  return { ...entry }
 }
 
 // Only the product fields a form may set. Quantity is never one of them.
@@ -101,119 +40,110 @@ function cleanFields(fields) {
   }
 }
 
-// Login (any email and password work for now)
-
-let sessionListeners = []
-
-function currentUserId() {
-  return localStorage.getItem(SESSION_KEY)
-}
-
-function setSession(userId) {
-  if (userId) localStorage.setItem(SESSION_KEY, userId)
-  else localStorage.removeItem(SESSION_KEY)
-  for (const listener of sessionListeners) listener(userId)
-}
+// Login
 
 // Calls back with the user's id (null when logged out), now and whenever it changes.
 // Returns a function that stops watching.
 export function watchSession(callback) {
-  sessionListeners.push(callback)
-  callback(currentUserId())
-  return () => {
-    sessionListeners = sessionListeners.filter((listener) => listener !== callback)
-  }
+  const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+    callback(session?.user.id ?? null)
+  })
+  return () => data.subscription.unsubscribe()
 }
 
-export async function signIn(email) {
-  await wait()
-  setSession(email.trim().toLowerCase())
+export async function signIn(email, password) {
+  await run(supabase.auth.signInWithPassword({ email: email.trim(), password }))
 }
 
-export async function signUp(email) {
-  await wait()
-  setSession(email.trim().toLowerCase())
+export async function signUp(email, password) {
+  const { session } = await run(supabase.auth.signUp({ email: email.trim(), password }))
+  // Only happens if "Confirm email" is turned on in Supabase.
+  if (!session) throw new Error('Check your email to confirm your account, then log in.')
 }
 
+// "local" logs out this browser only. The default would log the user out everywhere, including
+// the other apps that share this Supabase project.
 export async function signOut() {
-  await wait()
-  setSession(null)
+  await run(supabase.auth.signOut({ scope: 'local' }))
 }
 
 // Products
 
-export async function listProducts() {
-  await wait()
-  return db.products.map((p) => ({ ...p }))
+export function listProducts() {
+  return fetchAll(() => supabase.from('inventory_products').select('*', { count: 'exact' }).order('id'))
 }
 
 // Returns { product, history } with history newest first, or null if the product doesn't exist.
 export async function getProduct(id) {
-  await wait()
-  const product = db.products.find((p) => p.id === id)
+  // "22P02" means the id in the address isn't a real id, so there is no such product.
+  const { data: product, error } = await supabase
+    .from('inventory_products')
+    .select('*')
+    .eq('id', id)
+    .maybeSingle()
+  if (error && error.code !== '22P02') throw friendlyError(error)
   if (!product) return null
-  return { product: { ...product }, history: historyOf(id).map((c) => ({ ...c })) }
+
+  const history = await fetchAll(() =>
+    supabase
+      .from('inventory_stock_changes')
+      .select('*', { count: 'exact' })
+      .eq('product_id', id)
+      .order('id', { ascending: false }),
+  )
+  return { product, history }
 }
 
 // Saves the product and, if opening stock is above 0, its "Opening stock" entry together.
 // Returns the new product's id.
-export async function createProduct(fields, openingStock) {
-  await wait()
+export function createProduct(fields, openingStock) {
   const clean = cleanFields(fields)
-  checkSkuIsFree(clean.sku)
-  const product = { ...clean, id: newId(), quantity: 0, created_at: new Date().toISOString() }
-  db.products.push(product)
-  if (openingStock > 0) addChange(product, 'opening', openingStock, '')
-  return product.id
+  return run(
+    supabase.rpc('inventory_create_product', {
+      p_name: clean.name,
+      p_sku: clean.sku,
+      p_category: clean.category,
+      p_supplier: clean.supplier,
+      p_cost_cents: clean.cost_cents,
+      p_price_cents: clean.price_cents,
+      p_low_stock_level: clean.low_stock_level,
+      p_opening_stock: openingStock,
+    }),
+  )
 }
 
 export async function updateProduct(id, fields) {
-  await wait()
-  const product = findProduct(id)
-  const clean = cleanFields(fields)
-  checkSkuIsFree(clean.sku, id)
-  Object.assign(product, clean)
+  const updated = await run(
+    supabase.from('inventory_products').update(cleanFields(fields)).eq('id', id).select('id'),
+  )
+  if (updated.length === 0) throw new Error('This product no longer exists.')
 }
 
 // Deletes the product and its whole history.
 export async function deleteProduct(id) {
-  await wait()
-  db.products = db.products.filter((p) => p.id !== id)
-  db.changes = db.changes.filter((c) => c.product_id !== id)
+  await run(supabase.from('inventory_products').delete().eq('id', id))
 }
 
 // Stock changes. Each returns the new history entry.
 
 // type is "sold" or "received"; amount is a whole number above 0.
-export async function recordStockChange(productId, type, amount, note) {
-  await wait()
-  if (!['sold', 'received'].includes(type)) throw new Error('Unknown stock change.')
-  if (!Number.isInteger(amount) || amount < 1) throw new Error('Enter a whole number above 0.')
-  const product = findProduct(productId)
-  return addChange(product, type, type === 'sold' ? -amount : amount, note)
+export function recordStockChange(productId, type, amount, note) {
+  const name = type === 'sold' ? 'inventory_record_sold' : 'inventory_record_received'
+  return run(supabase.rpc(name, { p_product_id: productId, p_amount: amount, p_note: note }))
 }
 
-// The user enters what they counted; the difference is saved.
-export async function recordCorrection(productId, countedQuantity, note) {
-  await wait()
-  if (!Number.isInteger(countedQuantity) || countedQuantity < 0) {
-    throw new Error('Enter a whole number, 0 or more.')
-  }
-  const product = findProduct(productId)
-  const change = countedQuantity - product.quantity
-  if (change === 0) throw new Error(`The quantity is already ${countedQuantity}.`)
-  return addChange(product, 'correction', change, note)
+// The user enters what they counted; the database works out and saves the difference.
+export function recordCorrection(productId, countedQuantity, note) {
+  return run(
+    supabase.rpc('inventory_record_correction', {
+      p_product_id: productId,
+      p_counted: countedQuantity,
+      p_note: note,
+    }),
+  )
 }
 
 // Reverses an entry, if it is still the product's latest and is a type that can be undone.
-export async function undoChange(changeId) {
-  await wait()
-  const entry = db.changes.find((c) => c.id === changeId)
-  if (!entry) throw new Error('This change no longer exists.')
-  const product = findProduct(entry.product_id)
-  if (historyOf(product.id)[0].id !== changeId) {
-    throw new Error('Only the most recent change can be undone.')
-  }
-  if (!UNDOABLE_TYPES.includes(entry.type)) throw new Error('This entry can’t be undone.')
-  return addChange(product, 'undo', -entry.change, '', entry.id)
+export function undoChange(changeId) {
+  return run(supabase.rpc('inventory_undo_change', { p_change_id: changeId }))
 }

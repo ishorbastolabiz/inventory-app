@@ -15,7 +15,7 @@ export default function HistoryList({ history, undoable, undoBusy, onUndo }) {
   return (
     <ol className="history">
       {history.map((entry) => (
-        <li key={entry.id} className={`history-item history-${entry.type}`}>
+        <li key={entry.id} className="history-item">
           <div className="history-what">
             <strong>{label(entry)}</strong>
             <span className="muted">{formatDateTime(entry.created_at)}</span>
