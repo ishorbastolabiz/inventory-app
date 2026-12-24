@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { CATEGORIES } from '../utils/categories'
 import { formatMoney, parseMoney, plainDollars } from '../utils/money'
 import { parseWholeNumber } from '../utils/numbers'
@@ -19,7 +20,8 @@ function startValues(product) {
   }
 }
 
-// Add form when `product` is missing, edit form otherwise. Only the add form has opening stock.
+// Add form when `product` is missing, edit form otherwise. Only the add form has opening stock;
+// the edit form shows the current stock as text, because it only changes through the product page.
 // `onSave(fields, openingStock)` must throw to show an error.
 export default function ProductForm({ product, onSave, onCancel }) {
   const isNew = !product
@@ -109,10 +111,16 @@ export default function ProductForm({ product, onSave, onCancel }) {
           The sell price is below cost: you lose {formatMoney(cost - price)} on each one. You can still save.
         </p>
       )}
-      <Field label="Low-stock level" hint="Shows Low at or below this. 0 means never Low.">
+      <Field label="Low-stock level" hint="Show a warning when stock is at or below this number.">
         <input type="text" inputMode="numeric" value={values.low} onChange={set('low')} aria-invalid={!!errors.low} />
         {error('low')}
       </Field>
+      {!isNew && (
+        <div className="current-stock">
+          <span className="number">Current stock: {product.quantity}</span>
+          <Link to={`/products/${product.id}`}>Update stock</Link>
+        </div>
+      )}
       {isNew && (
         <Field label="Opening stock" hint="How many you have now. Later changes go through Sold, Received or Correction.">
           <input

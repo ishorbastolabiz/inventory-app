@@ -366,6 +366,15 @@ button {
   grid-column: 1 / -1;
 }
 
+.current-stock {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-self: center;
+  gap: 0.25rem 1rem;
+  font-weight: 600;
+}
+
 .form-actions,
 .dialog-actions {
   display: flex;
